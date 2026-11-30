@@ -157,7 +157,9 @@ materialer, optimering "Fuld", lavt løft mellem bogstaver):
 Testserveren opdaterer ikke sig selv. Hent den nyeste udgave af branchen:
 
 ```bash
-cd /root && NGRAVE_REF=claude/code-review-q6onT NGRAVE_TESTSERVER=1 bash install.sh
+cd /root
+curl -fsSL https://raw.githubusercontent.com/GregersK/debian-ngrave/claude/code-review-q6onT/install.sh -o install.sh
+NGRAVE_REF=claude/code-review-q6onT NGRAVE_TESTSERVER=1 bash install.sh
 ```
 
 Login, data og indstillinger bevares.
