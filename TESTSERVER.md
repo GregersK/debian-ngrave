@@ -21,7 +21,10 @@ Først når du selv vælger det, må testserveren sende til **én bestemt maskin
 ## 1. Ny VM
 
 I VMware:
-- Lav en ny VM med Debian 12, som de andre servere.
+- Lav en ny VM med **Debian 13** ("trixie", sikkerhedsopdateringer til 2030) eller
+  Debian 12 som de andre servere. Installationen er afprøvet på Debian 13. Vælg
+  netinst amd64, og vælg kun "SSH server" og "standard system utilities" (intet
+  skrivebord).
 - Giv den navnet `LAASENGRAVE01-TEST` og en IP på samme net som maskinerne.
 - Testserveren skal **ikke** have DNS-navnet `ngrave.laas.local`. Det bliver på den
   gamle server. Brug den nye servers IP-adresse.
@@ -161,8 +164,40 @@ Login, data og indstillinger bevares.
 
 ## 8. Når testen er overstået
 
-Når alt er godkendt, tagges v6.2. Så opdaterer de rigtige servere sig selv, også
-LAASENGRAVE01. Testserveren kan slettes eller beholdes som fast testmaskine.
+Testserveren kan enten slettes, beholdes som fast testmaskine eller **tage over**
+fra den gamle server (trin 9).
+
+## 9. Den nye server tager over (fx nGrave01 overtager fra LAASENGRAVE01)
+
+1. **Tøm køen** på den gamle server, eller notér hvad der venter. Ventende jobs i
+   kopien sendes ikke fra den nye server.
+2. **Hent friske data:** gentag trin 3.
+3. **Stop den gamle server**, men behold VM'en til en eventuel tilbagerulning:
+
+   ```bash
+   systemctl disable --now ngrave
+   ```
+
+4. **Sæt den nye server i drift:**
+
+   ```bash
+   sed -i 's/^NGRAVE_TESTSERVER=.*/NGRAVE_TESTSERVER=0/' /etc/ngrave/ngrave.env
+   systemctl restart ngrave
+   ```
+
+   Banneret forsvinder, og maskinerne får rigtige jobs. Eksisterende maskiner står
+   på optimering "Ingen" og graverer som før, indtil du vælger andet under Maskiner.
+5. **Peg `ngrave.laas.local` på den nye servers IP.**
+6. **Auto-opdatering:** lad den være slået fra, indtil v6.2 er tagget. Ellers skifter
+   den serveren til v6.1.1. Når v6.2 er tagget:
+
+   ```bash
+   systemctl enable --now ngrave-update.timer
+   ```
+
+**Tilbagerulning:** stop den nye server (`systemctl disable --now ngrave`), start
+den gamle (`systemctl enable --now ngrave`), og flyt DNS tilbage. Jobs der er lavet
+på den nye server imens, kommer ikke med tilbage.
 
 ---
 

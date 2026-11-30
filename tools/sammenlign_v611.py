@@ -48,7 +48,9 @@ sys.stdout.write(byg_batch(d['jobs'], d['tmpl']))
 def hent_v611(tag='v6.1.1'):
     """Pak v6.1.1's workers ud i en midlertidig mappe (ændrer ikke repoet)."""
     try:
-        data = subprocess.run(['git', '-C', ROD, 'archive', tag, 'workers'], capture_output=True, check=True).stdout
+        # safe.directory: repoet ejes af 'ngrave', men værktøjet køres typisk som root
+        data = subprocess.run(['git', '-c', f'safe.directory={ROD}', '-C', ROD, 'archive', tag, 'workers'],
+                              capture_output=True, check=True).stdout
     except (subprocess.CalledProcessError, FileNotFoundError) as e:
         raise SystemExit(f"Kunne ikke hente {tag} fra git ({e}). Kør: git -C {ROD} fetch --tags")
     mappe = tempfile.mkdtemp(prefix='ngrave-v611-')

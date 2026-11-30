@@ -1,5 +1,5 @@
 #!/bin/bash
-# nGrave - Installation script for Debian 12
+# nGrave - Installation script for Debian 12 og 13
 #
 # Almindelig installation:   bash install.sh
 # Testserver (sender intet til maskinerne, ingen auto-opdatering):
@@ -19,6 +19,10 @@ INSTALL_DIR=/opt/ngrave
 ENV_DIR=/etc/ngrave
 ENV_FILE="$ENV_DIR/ngrave.env"
 SERVICE_USER=ngrave
+
+# Repoet ejes af '$SERVICE_USER', men scriptet køres ofte som root: uden safe.directory
+# nægter git ("dubious ownership") og opdateringen/installationen fejler.
+git() { command git -c safe.directory="$INSTALL_DIR" "$@"; }
 
 echo "=== nGrave Installation ==="
 

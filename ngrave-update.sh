@@ -13,6 +13,10 @@ log() {
 
 cd "$INSTALL_DIR"
 
+# Repoet ejes af 'ngrave', men scriptet køres ofte som root: uden safe.directory
+# nægter git ("dubious ownership") og opdateringen/installationen fejler.
+git() { command git -c safe.directory="$INSTALL_DIR" "$@"; }
+
 # En testserver kører en udviklings-branch; skift den aldrig til et release-tag.
 if grep -qiE '^NGRAVE_TESTSERVER=(1|ja|true|yes|on)\s*$' /etc/ngrave/ngrave.env 2>/dev/null; then
     log "INFO: testserver (NGRAVE_TESTSERVER=1) — auto-opdatering springes over"
@@ -88,6 +92,10 @@ fi
 log "INFO: [kanal:$CHANNEL] opgraderer fra '${CURRENT_TAG:-<ingen tag>}' til '$LATEST_TAG'"
 
 git checkout --quiet "$LATEST_TAG"
+# Køres scriptet som root, skal filerne stadig ejes af tjenestens bruger.
+if [ "$(id -u)" -eq 0 ] && id -u ngrave >/dev/null 2>&1; then
+    chown -R ngrave:ngrave "$INSTALL_DIR" 2>/dev/null || true
+fi
 
 if [ -f requirements.txt ]; then
     "$INSTALL_DIR/venv/bin/pip" install -q --upgrade -r requirements.txt || {
