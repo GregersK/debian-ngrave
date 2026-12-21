@@ -90,7 +90,7 @@ try { document.documentElement.setAttribute('data-theme', localStorage.getItem('
 const NAV = {
   noegler: { label: '🔑 Nøgler', items: [['nyt-job', 'Nyt job'], ['koe-noegler', 'Kø'], ['templates', 'Templates'], ['materialer', 'Materialer']] },
   skilte:  { label: '🏷️ Skilte', items: [['skilte', 'Nyt skilt'], ['koe-skilte', 'Kø'], ['skilt-templates', 'Templates']] },
-  system:  { label: '⚙ System',  items: [['maskiner', 'Maskiner & system']] },
+  system:  { label: '⚙ System',  items: [['maskiner', 'Maskiner & system'], ['statistik', 'Statistik']] },
 };
 let aktivSide = null;
 let _refreshTimer = null;
@@ -120,6 +120,7 @@ function gaaTil(id, opts = {}) {
   else if (id === 'skilte') { if (typeof initSkilt === 'function') initSkilt(); }
   else if (id === 'templates') hentTemplates();
   else if (id === 'materialer') hentMaterialer();
+  else if (id === 'statistik') hentStatistik();
   else if (id === 'skilt-templates') hentSkiltTemplates();
   else if (id === 'maskiner') { hentMaskiner(); hentToerkoersel(); _startAutoRefresh(); }
   else if (id === 'nyt-job') { if (typeof opdaterPladeVisning === 'function') opdaterPladeVisning(); }

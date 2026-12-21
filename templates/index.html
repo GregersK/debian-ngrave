@@ -75,7 +75,7 @@
         <button class="btn btn-secondary btn-sm" onclick="hentBatches()">↻ Opdater</button>
         <button class="btn btn-danger btn-sm" onclick="annullerAlle()">✕ Annuller ventende</button>
         <button class="btn btn-primary btn-sm" id="gentag-forb-noegler" style="display:none;" onclick="gentagForbindelsesfejl()"></button>
-        <button class="btn btn-ghost btn-sm" onclick="rydOpJobkoe('noegler')" style="margin-left:auto;">🗑️ Ryd færdige</button>
+        <button class="btn btn-ghost btn-sm" title="Fjerner dem fra listen. De gemmes stadig og tæller med i statistikken." onclick="rydOpJobkoe('noegler')" style="margin-left:auto;">🗑️ Ryd færdige</button>
       </div>
       <table class="resp">
         <thead><tr>
@@ -90,7 +90,7 @@
       <div class="gap" style="margin-bottom:12px;">
         <button class="btn btn-secondary btn-sm" onclick="hentSkilteKoe()">↻ Opdater</button>
         <button class="btn btn-primary btn-sm" id="gentag-forb-skilte" style="display:none;" onclick="gentagForbindelsesfejl()"></button>
-        <button class="btn btn-ghost btn-sm" onclick="rydOpJobkoe('skilte')" style="margin-left:auto;">🗑️ Ryd færdige</button>
+        <button class="btn btn-ghost btn-sm" title="Fjerner dem fra listen. De gemmes stadig og tæller med i statistikken." onclick="rydOpJobkoe('skilte')" style="margin-left:auto;">🗑️ Ryd færdige</button>
       </div>
       <table class="resp">
         <thead><tr>
@@ -488,6 +488,29 @@
       </div>
     </div>
   </div>
+</div>
+
+<!-- STATISTIK -->
+<div id="panel-statistik" class="panel">
+  <div class="kort">
+    <h2>Statistik <span class="sub" id="stat-interval"></span></h2>
+    <div class="form-grid">
+      <div><label for="stat-fra">Fra dato</label><input id="stat-fra" type="date" onchange="hentStatistik()"></div>
+      <div><label for="stat-til">Til dato</label><input id="stat-til" type="date" onchange="hentStatistik()"></div>
+      <div><label for="stat-gruppe">Vis pr.</label><select id="stat-gruppe" onchange="hentStatistik()"><option value="dag">Dag</option><option value="maaned" selected>Måned</option><option value="aar">År</option></select></div>
+    </div>
+    <div class="mt gap">
+      <button class="btn btn-secondary btn-sm" onclick="statPeriode('maaned')">Denne måned</button>
+      <button class="btn btn-secondary btn-sm" onclick="statPeriode('aar')">I år</button>
+      <button class="btn btn-secondary btn-sm" onclick="statPeriode('alt')">Alt</button>
+      <a class="btn btn-primary btn-sm" id="stat-csv" href="/api/statistik.csv" style="margin-left:auto;text-decoration:none;">⬇ Hent til Excel (CSV)</a>
+    </div>
+    <div class="stat-tal" id="stat-tal"></div>
+    <p class="small muted" id="stat-nogensinde"></p>
+  </div>
+  <div class="kort"><h2>Pr. periode</h2><div id="stat-perioder"></div></div>
+  <div class="kort"><h2>Pr. maskine</h2><div id="stat-maskiner"></div></div>
+  <div class="kort"><h2>Pr. template</h2><div id="stat-templates"></div></div>
 </div>
 
 <!-- MASKINER -->

@@ -372,7 +372,7 @@ async function gentagSkilt(id, kode) {
 }
 
 async function rydOpJobkoe(type) {
-  if (!confirm('Fjern alle sendte og fejlede jobs fra listen?')) return;
+  if (!confirm('Fjern alle sendte og fejlede jobs fra listen?\n\nDe gemmes stadig og tæller med under System → Statistik.')) return;
   const res = await api('/api/jobkoe/ryd-op', 'POST', { type });
   if (res.ok) {
     toast(`${res.slettet} jobs fjernet`, 'ok');

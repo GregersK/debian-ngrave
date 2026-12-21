@@ -83,6 +83,11 @@ a { color: var(--info); }
 .kort > h2:only-child { margin-bottom: 0; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
 .form-grid .span-hele { grid-column: 1 / -1; }
+/* Statistik */
+.stat-tal { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 16px 0 10px; }
+.stat-tal > div { background: var(--bg-tertiary); border-radius: 10px; padding: 12px 14px; }
+.stat-tal b { display: block; font-size: 1.7rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.stat-tal span { color: var(--text-secondary); font-size: .8rem; }
 /* Testserver */
 #testserver-banner { background: #b45309; color: #fff; font-weight: 700; text-align: center; padding: 8px 14px; font-size: .9rem; }
 #testserver-banner[hidden] { display: none; }

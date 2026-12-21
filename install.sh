@@ -22,7 +22,9 @@ SERVICE_USER=ngrave
 
 # Repoet ejes af '$SERVICE_USER', men scriptet køres ofte som root: uden safe.directory
 # nægter git ("dubious ownership") og opdateringen/installationen fejler.
-git() { command git -c safe.directory="$INSTALL_DIR" "$@"; }
+# core.fileMode=false: install.sh gør ngrave-update.sh kørbar, og det regner git
+# ellers for en lokal ændring, der blokerer for skift til en ny version.
+git() { command git -c safe.directory="$INSTALL_DIR" -c core.fileMode=false "$@"; }
 
 echo "=== nGrave Installation ==="
 
@@ -155,7 +157,8 @@ SUDO
 chmod 440 /etc/sudoers.d/ngrave-restart
 
 echo "=== Opretter auto-opdatering (tag-baseret, dagligt) ==="
-chmod +x "$INSTALL_DIR/ngrave-update.sh"
+# Kaldes via bash i enheden herunder, så en mistet kørbar-bit aldrig kan stoppe opdateringer.
+chmod +x "$INSTALL_DIR/opdater.sh" "$INSTALL_DIR/ngrave-update.sh"
 
 cat > /etc/systemd/system/ngrave-update.service <<SERVICE
 [Unit]
@@ -166,7 +169,7 @@ Type=oneshot
 User=$SERVICE_USER
 Group=$SERVICE_USER
 WorkingDirectory=$INSTALL_DIR
-ExecStart=$INSTALL_DIR/ngrave-update.sh
+ExecStart=/bin/bash $INSTALL_DIR/opdater.sh
 SERVICE
 
 cat > /etc/systemd/system/ngrave-update.timer <<TIMER

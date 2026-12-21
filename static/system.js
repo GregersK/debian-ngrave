@@ -388,6 +388,51 @@ async function gemKalibrering() {
   }
 }
 
+// ─── Statistik ────────────────────────────────────────────────────────────────
+let _statSeq = 0;
+const tal = (n) => Number(n || 0).toLocaleString('da-DK');
+const datoDk = (d) => (d ? d.split('-').reverse().join('-') : '');
+
+function statPeriode(p) {
+  const n = new Date(), to = (x) => String(x).padStart(2, '0');
+  $('stat-fra').value = p === 'alt' ? '' : `${n.getFullYear()}-${p === 'aar' ? '01' : to(n.getMonth() + 1)}-01`;
+  $('stat-til').value = '';
+  $('stat-gruppe').value = p === 'maaned' ? 'dag' : 'maaned';
+  hentStatistik();
+}
+function periodeNavn(p) {
+  const d = String(p || '').split('-');
+  if (d.length === 2) return new Date(+d[0], +d[1] - 1, 1).toLocaleDateString('da-DK', { month: 'long', year: 'numeric' });
+  return d.length === 3 ? datoDk(p) : (p || 'ukendt dato');
+}
+function statTabel(id, titel, rows, navn = (x) => x) {
+  $(id).innerHTML = rows.length
+    ? `<table class="resp"><thead><tr><th>${titel}</th><th>Nøgler</th><th>Nøgle-jobs</th><th>Skilte</th></tr></thead><tbody>${rows.map((r) =>
+        `<tr><td data-label="${titel}"><b>${esc(navn(r.navn))}</b></td><td data-label="Nøgler">${tal(r.noegler)}</td><td data-label="Nøgle-jobs">${tal(r.jobs)}</td><td data-label="Skilte">${tal(r.skilte)}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="muted">Intet graveret i perioden.</p>';
+}
+async function hentStatistik() {
+  const seq = ++_statSeq;
+  const q = new URLSearchParams();
+  if ($('stat-fra').value) q.set('fra', $('stat-fra').value);
+  if ($('stat-til').value) q.set('til', $('stat-til').value);
+  $('stat-csv').href = '/api/statistik.csv?' + q;
+  q.set('gruppe', $('stat-gruppe').value);
+  let r;
+  try { r = await api('/api/statistik?' + q); } catch (e) { toast('Kunne ikke hente statistik', 'fejl'); return; }
+  if (seq !== _statSeq) return;
+  if (!r.ok) { toast(r.fejl || 'Kunne ikke hente statistik', 'fejl'); return; }
+  const t = r.total, o = r.oprettet_nogensinde;
+  $('stat-interval').textContent = t.foerste ? `${datoDk(t.foerste)} til ${datoDk(t.seneste)}` : '';
+  $('stat-tal').innerHTML = [['nøgler graveret', t.noegler], ['nøgle-jobs (plader)', t.jobs], ['skilte graveret', t.skilte]]
+    .map(([n, v]) => `<div><b>${tal(v)}</b><span>${n}</span></div>`).join('');
+  $('stat-nogensinde').textContent = `Oprettet siden databasens start: ${tal(o.noegler)} nøgler i ${tal(o.jobs)} jobs og ${tal(o.skilte)} skilte. ` +
+    'Det tal har også annullerede og fejlede med, og jobs der blev slettet dengang oprydning slettede dem.';
+  statTabel('stat-perioder', 'Periode', r.perioder, periodeNavn);
+  statTabel('stat-maskiner', 'Maskine', r.maskiner);
+  statTabel('stat-templates', 'Template', r.templates);
+}
+
 // ─── Init ─────────────────────────────────────────────────────────────────────
 (async () => {
   byggNav();

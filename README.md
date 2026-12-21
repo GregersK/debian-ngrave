@@ -32,7 +32,8 @@ Webbaseret system til nøgle- og skiltegravering med live jobkø, batch-håndter
 - 23 enkeltstregs-skrifttyper — **alle med ægte Æ Ø Å** — i grupperne Blok, Sans, Serif, Håndskrift og Gotisk (se `fonts/README.md`)
 - Hurtigere gravering: færre penneløft pr. maskine (Ingen / Let / Fuld)
 - Automatisk migration ved opgradering (ingen manuel SQL)
-- Jobkø med ryd-op funktion
+- Jobkø med ryd-op funktion (jobs skjules, men gemmes)
+- Statistik over nøgler, jobs og skilte pr. dag/måned/år, maskine og template, med eksport til Excel
 
 ---
 
@@ -135,7 +136,8 @@ ngrave/
 ├── schema.sql              # Database schema (auto-migrering)
 ├── requirements.txt        # Python dependencies
 ├── install.sh              # Debian 12 installationsscript
-├── ngrave-update.sh        # Tag-baseret auto-opdatering (stable/beta)
+├── opdater.sh              # Tag-baseret auto-opdatering (stable/beta)
+├── ngrave-update.sh        # v6.1.1's opdaterings-script — må ikke ændres (se opdater.sh)
 ├── workers/
 │   ├── block_font.py       # Custom single-stroke font med ÆØÅ
 │   ├── font_manager.py     # Font-register og -router (block, Hershey, SVG)
@@ -194,7 +196,7 @@ Se **[TESTSERVER.md](TESTSERVER.md)**: ny server ved siden af den gamle, kopi af
 - **Eksisterende nøgler graverer præcis som før.** I v6.1.x virkede skrifttyperne ikke: alt blev graveret i Block, uanset hvad templaten stod til. Templates der har valgt en anden skrifttype end Block, får ved opdateringen markeringen *Gravér alt i Block (som i v6.1)* (`templates.kun_block`) og et mærke i listen. Fjern fluebenet i templaten for at bruge de valgte skrifttyper.
 - **Eksisterende maskiner står på optimering *Ingen*** — byte-identiske programmer, indtil den slås til pr. maskine. Nye maskiner får *Fuld*.
 - **Bliver tjenesten ikke genstartet efter opdateringen** (fx mangler rettigheder), kører den gamle proces videre: `static/ngrave_a.js`/`ngrave_b.js` er derfor uændrede v6.1.1-kopier, siden virker som før og viser et banner om at genstarte, og `workers/_samme_version.py` sikrer at nye og gamle gravér-moduler ikke blandes. Den nye side bruger `ui.js`, `noegler.js`, `skilt.js` og `system.js`.
-- `ngrave-update.sh` genstarter direkte som root (mange servere har ikke `sudo`) eller via sudoers-reglen.
+- `opdater.sh` genstarter direkte som root (mange servere har ikke `sudo`) eller via sudoers-reglen.
 - Ved nedlukning ventes der på igangværende sendinger (op til 45 s), og jobs der endnu ikke var sendt, lægges tilbage i køen i stedet for at blive markeret som fejl.
 
 Verificeret med en simuleret flåde-server: database fyldt af v6.1.1-koden → filerne skiftet ud uden genstart (siden og en ny ordre virker, programmet byte-identisk med v6.1.1) → genstart (migrering, ingen data ændret, ordrer stadig byte-identiske).
@@ -226,7 +228,7 @@ Tilsvarende — hele batchen sendes som én kommandostreng.
 SQLite (default `/opt/ngrave/ngrave.db`, kan overskrives med env var `NGRAVE_DB`) med automatisk migration. Nye kolonner tilføjes ved opstart uden at slette eksisterende data. Kører i WAL-mode for samtidig læse/skrive-adgang fra Flask + queue worker.
 
 ### Auto-opdatering
-`/opt/ngrave/ngrave-update.sh` køres af systemd-timer. Den fetcher tags fra GitHub og opdaterer kun ved en ny release-tag (ikke ved arbitrære main-commits). Service restartes bagefter (med `reset-failed` + verifikation, så den ikke bliver liggende nede).
+`/opt/ngrave/opdater.sh` køres af systemd-timer (servere installeret med v6.1.x bruger `ngrave-update.sh`, indtil `install.sh` køres igen). Den fetcher tags fra GitHub og opdaterer kun ved en ny release-tag (ikke ved arbitrære main-commits). Service restartes bagefter (med `reset-failed` + verifikation, så den ikke bliver liggende nede).
 
 **Kanaler (staged rollout):** hver maskine vælger kanal i `/etc/ngrave/channel`:
 - `stable` (standard) — henter kun endelige releases: `v6.3`, `v6.3.1`, …
@@ -289,7 +291,9 @@ Indstillinger (valgfrie, i `/etc/ngrave/ngrave.env`):
 | POST | `/api/batches/<id>/gentag` | Sæt fejlet batch tilbage i køen |
 | POST | `/api/skilte/<id>/gentag` | Sæt fejlet skilt tilbage i køen |
 | POST | `/api/jobkoe/gentag-fejlede` | Sæt alle jobs tilbage der fejlede fordi maskinen ikke kunne nås (intet var sendt) |
-| POST | `/api/jobkoe/ryd-op` | Slet færdige jobs |
+| POST | `/api/jobkoe/ryd-op` | Fjern færdige/fejlede jobs fra køen (skjules; bevares til statistik) |
+| GET | `/api/statistik` | Antal nøgler, jobs og skilte (`fra`, `til`, `gruppe=dag\|maaned\|aar`) |
+| GET | `/api/statistik.csv` | Ét graveret job pr. linje, til Excel (`fra`, `til`) |
 | GET/POST | `/api/skilt-templates` | Skilt-templates CRUD |
 | GET/POST | `/api/skilte` | Skilte-jobkø |
 

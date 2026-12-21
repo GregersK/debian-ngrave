@@ -222,6 +222,9 @@ def migrate_db():
         ("templates",   "z_loeft_inde_mm",    "REAL"),
         ("templates",   "fraeser_bredde_mm",  "REAL"),
         ("templates",   "kun_block",          "INTEGER NOT NULL DEFAULT 0"),
+        # "Ryd færdige" skjuler jobs i køen i stedet for at slette dem (statistik).
+        ("job_batches", "ryddet",             "TIMESTAMP"),
+        ("skilte_jobs", "ryddet",             "TIMESTAMP"),
     ]
     with sqlite3.connect(DB) as db:
         fra_v61 = 'kun_block' not in {r[1] for r in db.execute("PRAGMA table_info(templates)")}
@@ -1080,6 +1083,7 @@ def get_batches():
         FROM job_batches b
         JOIN templates t ON b.template_id = t.id
         JOIN maskiner m ON b.maskine_id = m.id
+        WHERE b.ryddet IS NULL
         ORDER BY b.id DESC
     """)
     return jsonify([dict(r) for r in rows])
@@ -1192,8 +1196,11 @@ def annuller_batch(id):
     r = db.execute("SELECT status FROM job_batches WHERE id=?", (id,)).fetchone()
     if r and r['status'] == 'running':
         return jsonify({'ok': False, 'fejl': 'Programmet er ved at blive sendt til maskinen og kan ikke annulleres herfra — stop på maskinen'}), 409
-    db.execute("DELETE FROM jobs WHERE batch_id=?", (id,))
-    db.execute("DELETE FROM job_batches WHERE id=?", (id,))
+    if r and r['status'] in ('done', 'fejl'):     # historik slettes aldrig, kun skjules
+        db.execute("UPDATE job_batches SET ryddet=? WHERE id=?", (_nu(), id))
+    else:
+        db.execute("DELETE FROM jobs WHERE batch_id=?", (id,))
+        db.execute("DELETE FROM job_batches WHERE id=?", (id,))
     db.commit()
     return jsonify({'ok': True})
 
@@ -1211,21 +1218,97 @@ def annuller_alle_batches():
 @app.route('/api/jobkoe/ryd-op', methods=['POST'])
 @require_auth
 def ryd_op_jobkoe():
-    """Slet alle færdige/fejlede jobs fra jobkøen."""
+    """Fjern færdige/fejlede jobs fra køen. De SKJULES kun (ryddet=tidspunkt) og
+    bliver liggende i databasen, så statistikken over antal og datoer bevares."""
     d = request.json or {}
     db = get_db()
-    slettet = 0
-    if d.get('type') == 'noegler':
-        batches = db.execute("SELECT id FROM job_batches WHERE status IN ('done','fejl')").fetchall()
-        for b in batches:
-            db.execute("DELETE FROM jobs WHERE batch_id=?", (b['id'],))
-        cur = db.execute("DELETE FROM job_batches WHERE status IN ('done','fejl')")
-        slettet = cur.rowcount
-    elif d.get('type') == 'skilte':
-        cur = db.execute("DELETE FROM skilte_jobs WHERE status IN ('done','fejl')")
-        slettet = cur.rowcount
-    db.commit()
-    return jsonify({'ok': True, 'slettet': slettet})
+    tabel = {'noegler': 'job_batches', 'skilte': 'skilte_jobs'}.get(d.get('type'))
+    ryddet = 0
+    if tabel:
+        ryddet = db.execute(f"UPDATE {tabel} SET ryddet=? WHERE status IN ('done','fejl') AND ryddet IS NULL",
+                            (_nu(),)).rowcount
+        db.commit()
+    return jsonify({'ok': True, 'ryddet': ryddet, 'slettet': ryddet})   # 'slettet': navnet ældre sider bruger
+
+# ─── Statistik ──────────────────────────────────────────────────────────────
+# Graveret = sendt til maskinen. Testserverens tørkørsler tæller ikke med.
+_GRAVERET = "x.status='done' AND (x.fejl_besked IS NULL OR x.fejl_besked NOT LIKE 'TESTSERVER:%')"
+_TID = "COALESCE(x.faerdig, x.startet, x.oprettet)"
+_PERIODE = {'dag': '%Y-%m-%d', 'maaned': '%Y-%m', 'aar': '%Y'}
+_STAT_NOEGLER = f"""
+    SELECT 'noegler' type, x.id, x.navn, {_TID} tid, m.navn maskine, t.navn template,
+           (SELECT COUNT(*) FROM jobs j WHERE j.batch_id = x.id) antal
+    FROM job_batches x LEFT JOIN maskiner m ON m.id = x.maskine_id LEFT JOIN templates t ON t.id = x.template_id
+    WHERE {_GRAVERET}"""
+_STAT_SKILTE = f"""
+    SELECT 'skilte' type, x.id, x.navn, {_TID} tid, m.navn maskine, t.navn template, 1 antal
+    FROM skilte_jobs x LEFT JOIN maskiner m ON m.id = x.maskine_id LEFT JOIN skilt_templates t ON t.id = x.template_id
+    WHERE {_GRAVERET}"""
+
+def _nu():
+    return datetime.now().isoformat(sep=' ', timespec='seconds')
+
+def _stat_kilde():
+    """(SQL for alle graverede jobs i den valgte periode, parametre)."""
+    krav, args = [], []
+    for navn, op in (('fra', '>='), ('til', '<=')):
+        v = (request.args.get(navn) or '').strip()
+        if v:
+            args.append(datetime.strptime(v, '%Y-%m-%d').strftime('%Y-%m-%d'))
+            krav.append(f"date(tid) {op} ?")
+    return (f"SELECT * FROM ({_STAT_NOEGLER} UNION ALL {_STAT_SKILTE})"
+            + (" WHERE " + " AND ".join(krav) if krav else "")), args
+
+@app.route('/api/statistik')
+@require_auth
+def statistik():
+    """Antal nøgler, nøgle-jobs og skilte: i alt, pr. periode, maskine og template."""
+    try:
+        kilde, args = _stat_kilde()
+    except ValueError:
+        return jsonify({'ok': False, 'fejl': 'Datoer skal være på formen ÅÅÅÅ-MM-DD'}), 400
+    gruppe = request.args.get('gruppe', 'maaned')
+    if gruppe not in _PERIODE:
+        return jsonify({'ok': False, 'fejl': 'gruppe skal være dag, maaned eller aar'}), 400
+    db = get_db()
+    tal = ("COALESCE(SUM(CASE WHEN type='noegler' THEN antal END), 0) noegler, "
+           "COALESCE(SUM(type='noegler'), 0) jobs, COALESCE(SUM(type='skilte'), 0) skilte")
+    def pr(udtryk, orden):
+        return [dict(r) for r in db.execute(
+            f"SELECT {udtryk} navn, {tal} FROM ({kilde}) GROUP BY 1 ORDER BY {orden}", args)]
+    total = dict(db.execute(f"SELECT {tal}, MIN(date(tid)) foerste, MAX(date(tid)) seneste FROM ({kilde})", args).fetchone())
+    # SQLite husker det højeste id nogensinde, også efter sletning: det viser hvor
+    # mange der er OPRETTET siden start, selv fra før oprydning bevarede dem.
+    seq = {r['name']: r['seq'] for r in db.execute("SELECT name, seq FROM sqlite_sequence")}
+    return jsonify({
+        'ok': True, 'total': total, 'gruppe': gruppe,
+        'perioder': pr(f"strftime('{_PERIODE[gruppe]}', tid)", '1 DESC'),
+        'maskiner': pr("COALESCE(maskine, '(ukendt)')", 'noegler DESC, skilte DESC'),
+        'templates': pr("COALESCE(template, '(uden template)')", 'noegler DESC, skilte DESC'),
+        'oprettet_nogensinde': {'noegler': seq.get('jobs', 0), 'jobs': seq.get('job_batches', 0), 'skilte': seq.get('skilte_jobs', 0)},
+    })
+
+@app.route('/api/statistik.csv')
+@require_auth
+def statistik_csv():
+    """Én linje pr. graveret job (til Excel: semikolon og UTF-8 med BOM)."""
+    import csv, io
+    try:
+        kilde, args = _stat_kilde()
+    except ValueError:
+        return jsonify({'ok': False, 'fejl': 'Datoer skal være på formen ÅÅÅÅ-MM-DD'}), 400
+    def celle(v):     # tekst der ligner en formel må ikke udføres af Excel
+        v = '' if v is None else str(v)
+        return "'" + v if v[:1] in ('=', '+', '-', '@', '\t', '\r') else v
+    ud = io.StringIO()
+    w = csv.writer(ud, delimiter=';', lineterminator='\r\n')
+    w.writerow(['Dato', 'Tid', 'Type', 'Job-id', 'Navn', 'Maskine', 'Template', 'Antal'])
+    for r in get_db().execute(f"SELECT * FROM ({kilde}) ORDER BY tid, type, id", args):
+        tid = str(r['tid'] or '')
+        w.writerow([tid[:10], tid[11:19], 'Nøgler' if r['type'] == 'noegler' else 'Skilt', r['id'],
+                    celle(r['navn']), celle(r['maskine']), celle(r['template']), r['antal']])
+    return Response('\ufeff' + ud.getvalue(), mimetype='text/csv; charset=utf-8',
+                    headers={'Content-Disposition': f'attachment; filename="ngrave-statistik-{datetime.now():%Y-%m-%d}.csv"'})
 
 # Skilte
 @app.route('/api/skilte')
@@ -1237,6 +1320,7 @@ def get_skilte():
         FROM skilte_jobs s
         JOIN maskiner m ON s.maskine_id = m.id
         LEFT JOIN skilt_templates st ON s.template_id = st.id
+        WHERE s.ryddet IS NULL
         ORDER BY s.id DESC
     """)
     return jsonify([dict(r) for r in rows])
@@ -1313,7 +1397,7 @@ def create_skilt():
 def gentag_skilt(id):
     db = get_db()
     r = db.execute("SELECT maskine_id FROM skilte_jobs WHERE id=? AND status='fejl'", (id,)).fetchone()
-    cur = db.execute("UPDATE skilte_jobs SET status='pending', fejl_besked=NULL, fejl_kode=NULL, startet=NULL, faerdig=NULL "
+    cur = db.execute("UPDATE skilte_jobs SET status='pending', ryddet=NULL, fejl_besked=NULL, fejl_kode=NULL, startet=NULL, faerdig=NULL "
                      "WHERE id=? AND status='fejl'", (id,))
     db.commit()
     if r:
@@ -1325,7 +1409,7 @@ def gentag_skilt(id):
 def gentag_batch(id):
     db = get_db()
     r = db.execute("SELECT maskine_id FROM job_batches WHERE id=? AND status='fejl'", (id,)).fetchone()
-    cur = db.execute("UPDATE job_batches SET status='pending', fejl_besked=NULL, fejl_kode=NULL, startet=NULL, faerdig=NULL "
+    cur = db.execute("UPDATE job_batches SET status='pending', ryddet=NULL, fejl_besked=NULL, fejl_kode=NULL, startet=NULL, faerdig=NULL "
                      "WHERE id=? AND status='fejl'", (id,))
     if cur.rowcount == 1:
         db.execute("UPDATE jobs SET status='pending', fejl_besked=NULL, udfoert=NULL WHERE batch_id=?", (id,))
@@ -1348,7 +1432,7 @@ def gentag_fejlede():
         except (TypeError, ValueError):
             return jsonify({'ok': False, 'fejl': 'Ugyldig maskine'}), 400
         ekstra = ' AND maskine_id=?'
-    kriterie = f"status='fejl' AND fejl_kode='forbindelse'{ekstra}"
+    kriterie = f"status='fejl' AND fejl_kode='forbindelse' AND ryddet IS NULL{ekstra}"
     mids = {r[0] for r in db.execute(f"SELECT maskine_id FROM job_batches WHERE {kriterie} "
                                      f"UNION SELECT maskine_id FROM skilte_jobs WHERE {kriterie}", args + args)}
     db.execute(f"UPDATE jobs SET status='pending', fejl_besked=NULL, udfoert=NULL WHERE batch_id IN "
@@ -1369,7 +1453,10 @@ def annuller_skilt(id):
     r = db.execute("SELECT status FROM skilte_jobs WHERE id=?", (id,)).fetchone()
     if r and r['status'] == 'running':
         return jsonify({'ok': False, 'fejl': 'Programmet er ved at blive sendt til maskinen og kan ikke annulleres herfra — stop på maskinen'}), 409
-    db.execute("DELETE FROM skilte_jobs WHERE id=?", (id,))
+    if r and r['status'] in ('done', 'fejl'):     # historik slettes aldrig, kun skjules
+        db.execute("UPDATE skilte_jobs SET ryddet=? WHERE id=?", (_nu(), id))
+    else:
+        db.execute("DELETE FROM skilte_jobs WHERE id=?", (id,))
     db.commit()
     return jsonify({'ok': True})
 
@@ -1754,8 +1841,9 @@ def get_systeminfo():
                                 "— maskinen henter måske ikke opdateringer (udløbet token/netværk?). "
                                 "Se opdaterings-loggen.")
     except Exception:
-        info['advarsel'] = ("Ingen heartbeat fundet — auto-opdatering har aldrig kørt med denne version, "
-                            "eller er ikke aktiv.")
+        info['advarsel'] = ("Kan ikke se hvornår auto-opdateringen sidst tjekkede. Enten har den ikke kørt endnu, "
+                            "eller også bruger serveren stadig opdaterings-scriptet fra v6.1 (det henter nye "
+                            "versioner, men melder ikke tilbage). Kør install.sh igen for at få det nye.")
 
     log_path = os.environ.get('NGRAVE_UPDATE_LOG', '/var/log/ngrave-update.log')
     try:

@@ -137,7 +137,8 @@ CREATE TABLE IF NOT EXISTS job_batches (
     fejl_kode   TEXT,                -- 'forbindelse' = intet sendt (sikkert at gentage)
     oprettet    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     startet     TIMESTAMP,
-    faerdig     TIMESTAMP
+    faerdig     TIMESTAMP,
+    ryddet      TIMESTAMP            -- skjult fra køen, men bevaret til statistik
 );
 
 CREATE TABLE IF NOT EXISTS jobs (
@@ -172,7 +173,8 @@ CREATE TABLE IF NOT EXISTS skilte_jobs (
     fejl_kode       TEXT,
     oprettet        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     startet         TIMESTAMP,
-    faerdig         TIMESTAMP
+    faerdig         TIMESTAMP,
+    ryddet          TIMESTAMP        -- skjult fra køen, men bevaret til statistik
 );
 
 
@@ -196,3 +198,6 @@ CREATE TABLE IF NOT EXISTS materialer (
     aktiv             INTEGER DEFAULT 1,
     oprettet          TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Jobs slettes ikke længere ved oprydning, så opslag pr. batch skal være hurtige.
+CREATE INDEX IF NOT EXISTS idx_jobs_batch ON jobs(batch_id);

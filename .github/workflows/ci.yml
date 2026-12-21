@@ -24,4 +24,4 @@ jobs:
       - name: JavaScript syntax check
         run: for f in static/*.js; do node --check "$f"; done
       - name: Shell syntax check
-        run: bash -n install.sh && bash -n ngrave-update.sh && for f in tools/*.sh; do bash -n "$f"; done
+        run: bash -n install.sh && bash -n ngrave-update.sh && bash -n opdater.sh && for f in tools/*.sh; do bash -n "$f"; done
