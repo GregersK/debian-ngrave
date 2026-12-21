@@ -230,6 +230,13 @@ SQLite (default `/opt/ngrave/ngrave.db`, kan overskrives med env var `NGRAVE_DB`
 ### Auto-opdatering
 `/opt/ngrave/opdater.sh` køres af systemd-timer (servere installeret med v6.1.x bruger `ngrave-update.sh`, indtil `install.sh` køres igen). Den fetcher tags fra GitHub og opdaterer kun ved en ny release-tag (ikke ved arbitrære main-commits). Service restartes bagefter (med `reset-failed` + verifikation, så den ikke bliver liggende nede).
 
+**Fra GUI'en:** *System → Maskiner & system → Søg efter opdatering* viser den nye version og hvad der er nyt; *Opdater nu* installerer den. Det kræver hverken SSH, root eller sudo: tjenesten ejer filerne og genstarter ved at lukke ned (systemd starter den igen).
+- Køen holdes på pause, og der ventes til igangværende sendinger er færdige (højst 5 min.).
+- Databasen kopieres til `/opt/ngrave/backup/` (de 5 nyeste gemmes).
+- Den nye version startes på en kopi af databasen, før den tages i brug. Kan den ikke det, sættes den gamle version tilbage. Den natlige opdatering med `opdater.sh` gør det samme.
+- Der hentes kun release-tags fra serverens kanal. Undtagelse: en server installeret fra en udviklings-branch får det nyeste derfra.
+- Er login slået fra, kan alle på netværket trykke på knappen.
+
 **Kanaler (staged rollout):** hver maskine vælger kanal i `/etc/ngrave/channel`:
 - `stable` (standard) — henter kun endelige releases: `v6.3`, `v6.3.1`, …
 - `beta` — henter også pre-releases: `v6.3-beta1`, `v6.3-rc1`, …
@@ -292,6 +299,9 @@ Indstillinger (valgfrie, i `/etc/ngrave/ngrave.env`):
 | POST | `/api/skilte/<id>/gentag` | Sæt fejlet skilt tilbage i køen |
 | POST | `/api/jobkoe/gentag-fejlede` | Sæt alle jobs tilbage der fejlede fordi maskinen ikke kunne nås (intet var sendt) |
 | POST | `/api/jobkoe/ryd-op` | Fjern færdige/fejlede jobs fra køen (skjules; bevares til statistik) |
+| GET | `/api/opdatering` | Status for en igangværende opdatering |
+| POST | `/api/opdatering/tjek` | Søg efter ny version (ændrer intet) |
+| POST | `/api/opdatering/start` | Opdater og genstart |
 | GET | `/api/statistik` | Antal nøgler, jobs og skilte (`fra`, `til`, `gruppe=dag\|maaned\|aar`) |
 | GET | `/api/statistik.csv` | Ét graveret job pr. linje, til Excel (`fra`, `til`) |
 | GET/POST | `/api/skilt-templates` | Skilt-templates CRUD |

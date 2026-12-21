@@ -534,8 +534,12 @@
   <div class="kort">
     <div style="display:flex;justify-content:space-between;align-items:center;">
       <h2 style="margin:0;font-size:1rem;">System <span id="sys-version" style="color:var(--text-secondary);font-size:0.8rem;font-weight:normal;"></span></h2>
-      <button class="btn btn-secondary" onclick="visSystemInfo()" style="padding:6px 12px;font-size:0.85rem;">🔄 Opdaterings-log</button>
+      <button class="btn btn-ghost btn-sm" onclick="visSystemInfo()">Opdaterings-log</button>
     </div>
+    <div class="mt gap">
+      <button class="btn btn-secondary" id="opd-tjek" onclick="tjekOpdatering()">🔄 Søg efter opdatering</button>
+    </div>
+    <div id="opd-boks" class="mt" role="status" aria-live="polite" hidden></div>
     <pre id="sys-log" style="display:none;margin-top:12px;background:var(--bg-tertiary);padding:10px;border-radius:6px;font-size:0.72rem;line-height:1.4;max-height:300px;overflow:auto;white-space:pre-wrap;word-break:break-word;"></pre>
   </div>
 

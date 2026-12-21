@@ -1,7 +1,7 @@
 """
 nGrave - Flask Server
 """
-import json, sqlite3, threading, time, os, re, signal, logging, secrets
+import json, sqlite3, subprocess, threading, time, os, re, signal, logging, secrets
 from contextlib import closing
 from datetime import datetime
 from functools import wraps
@@ -300,6 +300,7 @@ NEDE_VINDUE = 30.0             # efter opgivet forbindelse fejler nye jobs strak
 PROBE_INTERVAL = _env_tal('NGRAVE_PROBE_INTERVAL', 30)           # 0 = slå baggrunds-tjek fra
 PROBE_EFTER_SEND = _env_tal('NGRAVE_PROBE_EFTER_SEND', 900)      # sek: rør ikke maskinen så længe efter en sending (den graverer formentlig stadig)
 
+_pause_koe = threading.Event()    # sat mens en opdatering skifter filerne: nye jobs venter
 _maskine_traade = {}
 _maskine_traade_laas = threading.Lock()
 _nede_til = {}                 # maskine_id -> (til_tidspunkt, ForbindelsesFejl)
@@ -313,6 +314,9 @@ def _db():
 def queue_worker():
     """Dispatcher: sørger for at hver maskine med ventende jobs har sin egen tråd."""
     while not stop_event.is_set():
+        if _pause_koe.is_set():
+            stop_event.wait(timeout=1)
+            continue
         try:
             with closing(_db()) as db:
                 mids = [r[0] for r in db.execute(
@@ -337,7 +341,7 @@ def _start_maskine_traad(mid):
 def _maskine_arbejder(mid):
     """Kører maskinens ventende jobs ét ad gangen (nøgle-batches før skilte)."""
     try:
-        while not stop_event.is_set():
+        while not stop_event.is_set() and not _pause_koe.is_set():
             with closing(_db()) as db:
                 if not (_koer_naeste_batch(db, mid) or _koer_naeste_skilt(db, mid)):
                     return
@@ -1808,7 +1812,6 @@ def import_templates():
 @app.route('/api/systeminfo')
 @require_auth
 def get_systeminfo():
-    import subprocess
     info = {'version': None, 'channel': 'stable', 'update_log': [],
             'last_check': None, 'stale_hours': None, 'advarsel': None}
     try:
@@ -1851,7 +1854,104 @@ def get_systeminfo():
             info['update_log'] = f.read().splitlines()[-60:]
     except Exception as e:
         info['update_log'] = [f'(kunne ikke læse {log_path}: {e})']
+    try:     # opdateringer startet fra GUI'en logges her (tjenesten må ikke skrive i /var/log)
+        with open(os.path.join(APP_DIR, 'opdatering.log'), encoding='utf-8', errors='replace') as f:
+            info['update_log'] += ['', '── Opdateringer startet fra GUI ──'] + f.read().splitlines()[-60:]
+    except OSError:
+        pass
     return jsonify(info)
+
+# ─── Opdatering fra GUI'en ───────────────────────────────────────────────────
+# opdater.sh gør arbejdet (samme script som den natlige timer). Tjenesten ejer
+# selv filerne, og genstarten sker ved at lukke ned: systemd starter den igen
+# (Restart=always). Der kræves derfor hverken root eller sudo.
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+START_ID = secrets.token_hex(8)       # nyt ved hver start: siden kan se at genstarten er sket
+OPDATERING_VENT_MAX = 300             # sek. der ventes på en igangværende sending
+_opdatering = {'igang': False, 'trin': '', 'fejl': None, 'resultat': None}
+_opdatering_laas = threading.Lock()
+
+def _koer_opdater(mode, timeout):
+    """Kører opdater.sh. Returnerer (ok, {nøgle: værdi, 'nyt': [...]})."""
+    env = dict(os.environ, NGRAVE_INSTALL_DIR=APP_DIR, NGRAVE_DB=os.path.abspath(DB))
+    try:
+        p = subprocess.run(['/bin/bash', os.path.join(APP_DIR, 'opdater.sh'), mode], cwd=APP_DIR, env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False, {'fejl': 'Det tog for lang tid — er der forbindelse til internettet?'}
+    except OSError as e:
+        return False, {'fejl': f'opdater.sh kunne ikke køres: {e}'}
+    ud = {'nyt': []}
+    for linje in p.stdout.splitlines():
+        k, _, v = linje.partition('=')
+        if k == 'nyt':
+            ud['nyt'].append(v)
+        elif k in ('version', 'kanal', 'branch', 'art', 'maal', 'resultat', 'fejl'):
+            ud[k] = v
+    if p.returncode and not ud.get('fejl'):
+        app.logger.error("opdater.sh %s: %s", mode, p.stderr[-2000:])
+        ud['fejl'] = 'Opdateringen stoppede med en fejl. Se opdaterings-loggen.'
+    return p.returncode == 0, ud
+
+def _antal_koerende():
+    with closing(_db()) as db:
+        return sum(db.execute(f"SELECT COUNT(*) FROM {t} WHERE status='running'").fetchone()[0]
+                   for t in ('job_batches', 'skilte_jobs'))
+
+def _opdater_nu():
+    """Baggrundstråd: vent på maskinerne → opdater → genstart."""
+    def slut(fejl=None, resultat=None):
+        _opdatering.update(igang=False, trin='', fejl=fejl, resultat=resultat)
+        _pause_koe.clear()
+    try:
+        _pause_koe.set()
+        frist = time.time() + OPDATERING_VENT_MAX
+        stille = 0
+        while stille < 2:             # to gange i træk: et job kan være lige ved at blive taget
+            stille = 0 if _antal_koerende() else stille + 1
+            if time.time() > frist:
+                return slut('Der sendes stadig til en maskine. Prøv igen, når den er færdig.')
+            if stop_event.wait(1):
+                return slut()
+        _opdatering['trin'] = 'Kopierer databasen, henter den nye version og prøver den af …'
+        ok, ud = _koer_opdater('web', 900)
+        if not ok:
+            return slut(ud['fejl'])
+        if ud.get('resultat') != 'opdateret':
+            return slut(resultat='ingen')
+        _opdatering.update(trin='Genstarter …', resultat='opdateret')
+        app.logger.info("Opdateret til %s — genstarter", ud.get('maal'))
+        os.kill(os.getpid(), signal.SIGTERM)
+    except Exception:
+        app.logger.exception("Opdatering fejlede")
+        slut('Opdateringen stoppede med en uventet fejl. Se loggen på serveren.')
+
+@app.route('/api/opdatering')
+@require_auth
+def opdatering_status():
+    return jsonify({'ok': True, 'start_id': START_ID, **_opdatering})
+
+@app.route('/api/opdatering/tjek', methods=['POST'])
+@require_auth
+def opdatering_tjek():
+    request.get_json()       # kræver JSON: så kan en fremmed hjemmeside ikke kalde den
+    if _opdatering['igang']:
+        return jsonify({'ok': False, 'fejl': 'En opdatering er allerede i gang'}), 409
+    ok, ud = _koer_opdater('tjek', 60)
+    return jsonify({'ok': ok, **ud}), 200 if ok else 502
+
+@app.route('/api/opdatering/start', methods=['POST'])
+@require_auth
+def opdatering_start():
+    request.get_json()
+    if not os.environ.get('INVOCATION_ID'):      # sættes af systemd
+        return jsonify({'ok': False, 'fejl': 'nGrave kører ikke som tjeneste her og kan ikke genstarte sig selv'}), 409
+    with _opdatering_laas:
+        if _opdatering['igang']:
+            return jsonify({'ok': False, 'fejl': 'En opdatering er allerede i gang'}), 409
+        _opdatering.update(igang=True, trin='Venter på at maskinerne har fået deres programmer …', fejl=None, resultat=None)
+    threading.Thread(target=_opdater_nu, name='opdatering', daemon=True).start()
+    return jsonify({'ok': True})
 
 # ─── Startup ───────────────────────────────────────────────────────────────────
 def _handle_signal(signum, frame):

@@ -388,6 +388,73 @@ async function gemKalibrering() {
   }
 }
 
+// ─── Opdatering ───────────────────────────────────────────────────────────────
+let _opdFoelger = false;
+function opdBoks(html, type = '') {
+  const b = $('opd-boks');
+  b.hidden = !html; b.className = 'mt' + (type ? ' banner ' + type : ''); b.innerHTML = html;
+}
+async function tjekOpdatering() {
+  const k = $('opd-tjek');
+  k.disabled = true; opdBoks('<p class="muted">Kontakter GitHub …</p>');
+  let r;
+  try { r = await api('/api/opdatering/tjek', 'POST', {}); } catch (e) { r = { ok: false, fejl: 'Ingen forbindelse til serveren' }; }
+  k.disabled = false;
+  if (!r.ok) { opdBoks(esc(r.fejl || 'Kunne ikke søge efter opdateringer'), 'advarsel'); return; }
+  $('sys-version').textContent = '· ' + r.version + (r.kanal === 'beta' ? '  ⚠️ BETA-kanal' : '');
+  if (r.art === 'ingen') { opdBoks(`<p>✓ Du har den nyeste version (${esc(r.version)}).</p>`); return; }
+  opdBoks(`<p><b>Ny version: ${esc(r.maal)}</b> <span class="muted">(du har ${esc(r.version)}${r.art === 'branch' ? ', fra udviklings-branchen ' + esc(r.branch) : ''})</span></p>` +
+    (r.nyt.length ? `<ul class="small" style="margin:8px 0 12px 18px;">${r.nyt.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : '') +
+    '<button class="btn btn-primary" onclick="startOpdatering()">⬆ Opdater nu</button>');
+}
+async function startOpdatering() {
+  if (!confirm('Opdater nGrave nu?\n\nDatabasen kopieres først. Jobs i køen venter og sendes bagefter. nGrave er væk et øjeblik, mens den genstarter.')) return;
+  let foer, r;
+  try {
+    foer = (await api('/api/opdatering')).start_id;
+    r = await api('/api/opdatering/start', 'POST', {});
+  } catch (e) { r = { ok: false, fejl: 'Ingen forbindelse til serveren' }; }
+  if (!r.ok) { opdBoks(esc(r.fejl || 'Kunne ikke starte opdateringen'), 'advarsel'); return; }
+  foelgOpdatering(foer);
+}
+async function foelgOpdatering(foer) {
+  if (_opdFoelger) return;
+  _opdFoelger = true; $('opd-tjek').disabled = true;
+  const faerdig = (html, type) => { _opdFoelger = false; $('opd-tjek').disabled = false; opdBoks(html, type); };
+  let vaekSiden = 0;
+  for (;;) {
+    let s = null;
+    try { s = await api('/api/opdatering'); } catch (e) { /* genstarter */ }
+    if (s && s.start_id !== foer) {
+      try { sessionStorage.setItem('opdateret', '1'); } catch (e) {}
+      location.reload(); return;
+    }
+    if (s) {
+      vaekSiden = 0;
+      if (s.fejl) { faerdig(esc(s.fejl), 'advarsel'); return; }
+      if (!s.igang) { faerdig('<p>✓ Du har allerede den nyeste version.</p>'); return; }
+      opdBoks(`<p>⏳ ${esc(s.trin)}</p>`);
+    } else {
+      vaekSiden = vaekSiden || Date.now();
+      opdBoks('<p>⏳ Genstarter …</p>');
+      if (Date.now() - vaekSiden > 180000) {
+        faerdig('nGrave er ikke kommet op igen efter 3 minutter. Se på serveren med <code>systemctl status ngrave</code>. Databasen er kopieret til <code>/opt/ngrave/backup/</code>.', 'advarsel'); return;
+      }
+    }
+    await new Promise((ok) => setTimeout(ok, 1500));
+  }
+}
+// Åbnes siden midt i en opdatering, vises den også her.
+async function visOpdateringIgang() {
+  try {
+    if (sessionStorage.getItem('opdateret')) {
+      sessionStorage.removeItem('opdateret'); toast('nGrave er opdateret', 'ok'); tjekOpdatering(); return;
+    }
+  } catch (e) {}
+  if (_opdFoelger) return;
+  try { const s = await api('/api/opdatering'); if (s.igang) foelgOpdatering(s.start_id); } catch (e) {}
+}
+
 // ─── Statistik ────────────────────────────────────────────────────────────────
 let _statSeq = 0;
 const tal = (n) => Number(n || 0).toLocaleString('da-DK');

@@ -122,7 +122,7 @@ function gaaTil(id, opts = {}) {
   else if (id === 'materialer') hentMaterialer();
   else if (id === 'statistik') hentStatistik();
   else if (id === 'skilt-templates') hentSkiltTemplates();
-  else if (id === 'maskiner') { hentMaskiner(); hentToerkoersel(); _startAutoRefresh(); }
+  else if (id === 'maskiner') { hentMaskiner(); hentToerkoersel(); visOpdateringIgang(); _startAutoRefresh(); }
   else if (id === 'nyt-job') { if (typeof opdaterPladeVisning === 'function') opdaterPladeVisning(); }
 
   if (!opts.noHash && location.hash.slice(1) !== id) history.pushState(null, '', '#' + id);
