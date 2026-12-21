@@ -190,11 +190,13 @@ fra den gamle server (trin 9).
    Banneret forsvinder, og maskinerne får rigtige jobs. Eksisterende maskiner står
    på optimering "Ingen" og graverer som før, indtil du vælger andet under Maskiner.
 5. **Peg `ngrave.laas.local` på den nye servers IP.**
-6. **Auto-opdatering:** lad den være slået fra, indtil v6.2 er tagget. Ellers skifter
-   den serveren til v6.1.1. Når v6.2 er tagget:
+6. **Auto-opdatering:** hent en frisk `install.sh`, og kør den igen uden
+   `NGRAVE_TESTSERVER`. Det slår auto-opdateringen til. Serveren bliver på den nye
+   version, indtil v6.2 er tagget, og skifter så selv til den:
 
    ```bash
-   systemctl enable --now ngrave-update.timer
+   curl -fsSL https://raw.githubusercontent.com/GregersK/debian-ngrave/claude/code-review-q6onT/install.sh -o /tmp/install.sh
+   NGRAVE_REF=claude/code-review-q6onT bash /tmp/install.sh
    ```
 
 **Tilbagerulning:** stop den nye server (`systemctl disable --now ngrave`), start
