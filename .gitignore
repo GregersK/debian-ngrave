@@ -34,5 +34,8 @@ journalctl*
 # Opdaterings-kanal (fallback-placering, deployment-artefakt)
 /channel
 
+# Database-kopier fra før opdateringer
+/backup/
+
 # Heartbeat fra auto-updateren
 /.last-update-check

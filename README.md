@@ -12,23 +12,28 @@ Webbaseret system til nøgle- og skiltegravering med live jobkø, batch-håndter
 - Batch-gravering med auto-opdeling på plader (f.eks. 20 nøgler pr. plade)
 - On-hold workflow — næste plade frigives manuelt
 - Dynamiske felter per template (op til 4): Markering, System nr, Løbenr (auto), Ekstra
-- Per-felt skrifttype, tekststørrelse, X/Y placering og justering
+- Per-felt skrifttype, tekststørrelse, bogstavafstand, X/Y placering og justering
+- Materialer (fx Messing, Akryl/plast): hastighed, rpm, dybde og fræser ét sted — templates peger på et materiale
+- Lavt løft mellem bogstaverne på samme nøgle (fuldt løft mellem nøgler) — kortere tid pr. nøgle
+- Forhåndsvisning med de rigtige gravér-streger + advarsel hvis en tekst ikke passer i zonen (også før en ordre oprettes)
 - Grid-editor med auto-udfyld (start X/Y + afstand)
 - Maskin-kalibrering (global X/Y/Z offset per maskine)
 - Start-slot valg (start ved slot 3 f.eks. hvis plade er halvt fuld)
 
 ### Skiltegravering
 - Fri størrelse i mm
-- 1–10 tekstlinjer med skrifttype, størrelse, justering og manuel X/Y
+- 1–10 tekstlinjer med skrifttype, størrelse, bogstavafstand, justering og manuel X/Y
 - Skilt-templates til genbrugelige layouts
-- Live visualisering med korrekt fontrendring
+- Live forhåndsvisning med de rigtige gravér-streger (samme motor som graveringen)
 
 ### Generelt
 - 🌓 Light/Dark mode (huskes i browser)
 - Live preview for både nøgle-felter og skilte
-- 18 single-stroke skrifttyper: Block (custom, med ÆØÅ), Sans, Roman, Times (normal/fed/kursiv), Script/Kursiv og Gotisk/Blackletter
+- 23 enkeltstregs-skrifttyper — **alle med ægte Æ Ø Å** — i grupperne Blok, Sans, Serif, Håndskrift og Gotisk (se `fonts/README.md`)
+- Hurtigere gravering: færre penneløft pr. maskine (Ingen / Let / Fuld)
 - Automatisk migration ved opgradering (ingen manuel SQL)
-- Jobkø med ryd-op funktion
+- Jobkø med ryd-op funktion (jobs skjules, men gemmes)
+- Statistik over nøgler, jobs og skilte pr. dag/måned/år, maskine og template, med eksport til Excel
 
 ---
 
@@ -131,10 +136,14 @@ ngrave/
 ├── schema.sql              # Database schema (auto-migrering)
 ├── requirements.txt        # Python dependencies
 ├── install.sh              # Debian 12 installationsscript
-├── ngrave-update.sh        # Tag-baseret auto-opdatering (stable/beta)
+├── opdater.sh              # Tag-baseret auto-opdatering (stable/beta)
+├── ngrave-update.sh        # v6.1.1's opdaterings-script — må ikke ændres (se opdater.sh)
 ├── workers/
 │   ├── block_font.py       # Custom single-stroke font med ÆØÅ
-│   ├── font_manager.py     # Font router (block + Hershey fonts)
+│   ├── font_manager.py     # Font-register og -router (block, Hershey, SVG)
+│   ├── svg_font.py         # Læser enkeltstregs SVG-fonte (kurver, kerning)
+│   ├── dansk.py            # Bygger ægte Æ Ø Å æ ø å til Hershey-fontene
+│   ├── optimering.py       # Færre penneløft: kæder streger sammen
 │   ├── gcode_worker.py     # G-code generator til S5
 │   ├── cipher_worker.py    # CIPHER CEF generator til S3
 │   ├── forbindelse.py      # Forbindelse, online-probe og status mod maskiner
@@ -144,10 +153,12 @@ ngrave/
 ├── static/
 │   ├── ngrave.css          # Designsystem (lyst/mørkt, mobil først)
 │   ├── ui.js               # Hjælpere, toasts, modal, navigation, statuslinje
-│   ├── ngrave_a.js         # Nøgle-job, plade-visning, køer
+│   ├── noegler.js          # Nøgle-job, plade-visning, køer, nøgle-templates
 │   ├── skilt.js            # Skilt-editor, preview, skrifttype-galleri
-│   └── ngrave_b.js         # Templates, maskiner, system, backup
-└── tests/                  # Enhedstests (layout-motor + API)
+│   ├── system.js           # Template-preview, materialer, maskiner, system, backup
+│   └── ngrave_a.js / ngrave_b.js  # UÆNDREDE v6.1.1-kopier — kun til en ikke-genstartet v6.1-proces (se nedenfor)
+├── fonts/                  # Medfølgende SVG-fonte (Relief, EMS) + licenser
+└── tests/                  # Enhedstests (layout, fonte, kø, API) + golden_v61.json
 ```
 
 ### Kør tests
@@ -165,6 +176,42 @@ Testene bruger en midlertidig database og rører aldrig en rigtig installations 
 ### Custom Block Font
 Single-stroke font håndkodet i `block_font.py` med fuld dansk tegnsæt (ÆØÅ/æøå). Designet specifikt til gravering — alle tegn graveres i én sammenhængende bevægelse uden løft.
 
+### Skrifttyper, ÆØÅ og bogstavafstand
+- **Fonte**: Block (nøgler), Hershey (Sans, Times, Script, Kursiv, Gotisk) og medfølgende SVG-fonte i `fonts/` (Relief SingleLine + 9 EMS-fonte, alle OFL). Fem Hershey-fonte var streg for streg identiske med en anden font; de er skjult i menuerne, men templates der bruger dem graverer uændret.
+- **ÆØÅ**: Hershey-fontene har ingen ÆØÅ — `workers/dansk.py` bygger dem af fontens egne bogstaver (O+streg, A+ring, A-halvdel+E …) med en opskrift pr. font (opret, kursiv, script, gotisk). Et konstrueret bogstav er aldrig bredere end den gamle erstatning (AE/OE/AA).
+  - *Skilte* får altid ægte ÆØÅ.
+  - *Nøgle-templates* har valget **Ægte Æ Ø Å**: slået til på nye templates, slået fra på templates fra før v6.2 (så de graverer præcis som før) — kan slås til pr. template.
+- **Bogstavafstand** (mm, negativ = tættere) pr. linje på skilte og pr. felt på nøgler. Relief SingleLine bruger desuden fontens egen kerning.
+- **Kompatibilitet**: `tests/golden_v61.json` indeholder fingeraftryk af G-code/CIPHER fra før omskrivningen; testene kræver byte-identisk output for eksisterende templates.
+
+### Materialer og løft (nøgler)
+`materialer`-tabellen samler feed XY/Z, spindel-rpm, Z-løft, *løft mellem bogstaver*, prox/dybde, fræser og fræserens stregbredde. `templates.materiale_id` peger på et materiale (NULL = templatens egne værdier, som før v6.2); ved gravering, forhåndsvisning og ordre-tjek erstatter materialets værdier templatens (`_med_materiale` i `app.py`).
+
+*Løft mellem bogstaver* (`z_loeft_inde_mm`): inden for én nøgle løftes kun så meget; efter nøglens sidste streg løftes det fulde Z-løft før kørslen til næste nøgle. Minimum 1,5 mm (nøglehovedets ramme kan være op til 1 mm høj) håndhæves både ved gem og i G-code-generatoren. Gælder S5 (G-code); CIPHER (S3) bruger kun materialets feed.
+
+### Testserver ved siden af produktionen
+Se **[TESTSERVER.md](TESTSERVER.md)**: ny server ved siden af den gamle, kopi af data (`tools/kopier-fra-server.sh`, rører ikke den gamle server), intet sendes til maskinerne (programmerne gemmes som filer), og `tools/sammenlign_v611.py` viser om hvert program er identisk med det v6.1.1 ville have sendt. Styres med `NGRAVE_TESTSERVER=1`, `NGRAVE_SERVERNAVN` og `NGRAVE_TEST_SEND_TIL` (maskine-id'er der må få rigtige jobs).
+
+### Opdatering fra v6.1.x — hvad sker der?
+- **Eksisterende nøgler graverer præcis som før.** I v6.1.x virkede skrifttyperne ikke: alt blev graveret i Block, uanset hvad templaten stod til. Templates der har valgt en anden skrifttype end Block, får ved opdateringen markeringen *Gravér alt i Block (som i v6.1)* (`templates.kun_block`) og et mærke i listen. Fjern fluebenet i templaten for at bruge de valgte skrifttyper.
+- **Eksisterende maskiner står på optimering *Ingen*** — byte-identiske programmer, indtil den slås til pr. maskine. Nye maskiner får *Fuld*.
+- **Bliver tjenesten ikke genstartet efter opdateringen** (fx mangler rettigheder), kører den gamle proces videre: `static/ngrave_a.js`/`ngrave_b.js` er derfor uændrede v6.1.1-kopier, siden virker som før og viser et banner om at genstarte, og `workers/_samme_version.py` sikrer at nye og gamle gravér-moduler ikke blandes. Den nye side bruger `ui.js`, `noegler.js`, `skilt.js` og `system.js`.
+- `opdater.sh` genstarter direkte som root (mange servere har ikke `sudo`) eller via sudoers-reglen.
+- Ved nedlukning ventes der på igangværende sendinger (op til 45 s), og jobs der endnu ikke var sendt, lægges tilbage i køen i stedet for at blive markeret som fejl.
+
+Verificeret med en simuleret flåde-server: database fyldt af v6.1.1-koden → filerne skiftet ud uden genstart (siden og en ny ordre virker, programmet byte-identisk med v6.1.1) → genstart (migrering, ingen data ændret, ordrer stadig byte-identiske).
+
+### Hastighed (penneløft)
+Hver streg koster et løft + prox-nedkørsel. Pr. maskine (under *Maskiner → Rediger*):
+
+| Niveau | Hvad der sker |
+|---|---|
+| **Fuld** (standard for nye maskiner) | Streger der rører hinanden køres i ét stræk — også når den ene skal køres baglæns — og næste streg er den nærmeste. Samme streger graveres; typisk 20–50 % færre penneløft (fede/gotiske fonte mest). |
+| Let | Kun streger der fortsætter præcis hvor den forrige sluttede + fjerner overflødige punkter. Samme rækkefølge og retning som fonten. |
+| Ingen | Præcis som før v6.2. |
+
+Forhåndsvisningerne og font-galleriet viser antal penneløft og fræsevej, så man kan vælge en hurtig font (Relief og de enkle Sans/Script-fonte er hurtigst; Times fed og Gotisk langsomst).
+
 ### G-code workflow (S5)
 ```
 M24 → G28 Z0 → G20 → M3 S16000
@@ -181,7 +228,14 @@ Tilsvarende — hele batchen sendes som én kommandostreng.
 SQLite (default `/opt/ngrave/ngrave.db`, kan overskrives med env var `NGRAVE_DB`) med automatisk migration. Nye kolonner tilføjes ved opstart uden at slette eksisterende data. Kører i WAL-mode for samtidig læse/skrive-adgang fra Flask + queue worker.
 
 ### Auto-opdatering
-`/opt/ngrave/ngrave-update.sh` køres af systemd-timer. Den fetcher tags fra GitHub og opdaterer kun ved en ny release-tag (ikke ved arbitrære main-commits). Service restartes bagefter (med `reset-failed` + verifikation, så den ikke bliver liggende nede).
+`/opt/ngrave/opdater.sh` køres af systemd-timer (servere installeret med v6.1.x bruger `ngrave-update.sh`, indtil `install.sh` køres igen). Den fetcher tags fra GitHub og opdaterer kun ved en ny release-tag (ikke ved arbitrære main-commits). Service restartes bagefter (med `reset-failed` + verifikation, så den ikke bliver liggende nede).
+
+**Fra GUI'en:** *System → Maskiner & system → Søg efter opdatering* viser den nye version og hvad der er nyt; *Opdater nu* installerer den. Det kræver hverken SSH, root eller sudo: tjenesten ejer filerne og genstarter ved at lukke ned (systemd starter den igen).
+- Køen holdes på pause, og der ventes til igangværende sendinger er færdige (højst 5 min.).
+- Databasen kopieres til `/opt/ngrave/backup/` (de 5 nyeste gemmes).
+- Den nye version startes på en kopi af databasen, før den tages i brug. Kan den ikke det, sættes den gamle version tilbage. Den natlige opdatering med `opdater.sh` gør det samme.
+- Der hentes kun release-tags fra serverens kanal. Undtagelse: en server installeret fra en udviklings-branch får det nyeste derfra.
+- Er login slået fra, kan alle på netværket trykke på knappen.
 
 **Kanaler (staged rollout):** hver maskine vælger kanal i `/etc/ngrave/channel`:
 - `stable` (standard) — henter kun endelige releases: `v6.3`, `v6.3.1`, …
@@ -226,6 +280,13 @@ Indstillinger (valgfrie, i `/etc/ngrave/ngrave.env`):
 | POST | `/api/maskiner/<id>/test` | Kør til 0,0 position (kræver bekræftelse hvis der lige er sendt et program) |
 | GET | `/api/maskiner/status` | Online-status + kø-tal pr. maskine (rører ikke maskinerne) |
 | POST | `/api/maskiner/<id>/ping` | Tjek nu: opretter og lukker en forbindelse — sender aldrig data |
+| GET | `/api/fonts` | Skrifttyper i menuen (id → navn) |
+| GET | `/api/fonts/info` | Alle skrifttyper inkl. skjulte/gamle id'er, med gruppe |
+| GET | `/api/fonts/prove?tekst=` | Prøvetekst i alle skrifttyper (streger + penneløft) |
+| POST | `/api/templates/preview` | Nøgle-template med eksempeltekst: streger, fejl/advarsler, penneløft |
+| POST | `/api/batches/tjek` | Passer ordrens tekster i zonen? (opretter intet) |
+| GET/POST | `/api/materialer` | Materialer (hastighed, dybde, fræser) |
+| PUT/DELETE | `/api/materialer/<id>` | Ret / slet materiale (slet spærret hvis i brug) |
 | GET | `/api/templates` | Liste nøgle-templates |
 | POST | `/api/templates` | Opret template |
 | PUT | `/api/templates/<id>` | Opdater template |
@@ -237,7 +298,12 @@ Indstillinger (valgfrie, i `/etc/ngrave/ngrave.env`):
 | POST | `/api/batches/<id>/gentag` | Sæt fejlet batch tilbage i køen |
 | POST | `/api/skilte/<id>/gentag` | Sæt fejlet skilt tilbage i køen |
 | POST | `/api/jobkoe/gentag-fejlede` | Sæt alle jobs tilbage der fejlede fordi maskinen ikke kunne nås (intet var sendt) |
-| POST | `/api/jobkoe/ryd-op` | Slet færdige jobs |
+| POST | `/api/jobkoe/ryd-op` | Fjern færdige/fejlede jobs fra køen (skjules; bevares til statistik) |
+| GET | `/api/opdatering` | Status for en igangværende opdatering |
+| POST | `/api/opdatering/tjek` | Søg efter ny version (ændrer intet) |
+| POST | `/api/opdatering/start` | Opdater og genstart |
+| GET | `/api/statistik` | Antal nøgler, jobs og skilte (`fra`, `til`, `gruppe=dag\|maaned\|aar`) |
+| GET | `/api/statistik.csv` | Ét graveret job pr. linje, til Excel (`fra`, `til`) |
 | GET/POST | `/api/skilt-templates` | Skilt-templates CRUD |
 | GET/POST | `/api/skilte` | Skilte-jobkø |
 
@@ -247,6 +313,8 @@ Indstillinger (valgfrie, i `/etc/ngrave/ngrave.env`):
 
 MIT License — brug frit, men del forbedringer gerne tilbage.
 
+Skrifttyperne i `fonts/` har deres egne licenser (SIL Open Font License) — se `fonts/README.md`.
+
 ---
 
 ## Udviklet med
@@ -254,7 +322,7 @@ MIT License — brug frit, men del forbedringer gerne tilbage.
 - Python / Flask
 - SQLite
 - Vanilla JavaScript (ingen frameworks)
-- Hershey Fonts
+- Hershey Fonts, Relief SingleLine og EMS-fontene (se `fonts/README.md`)
 - Custom single-stroke block font
 
 *Bygget til bla. låsesmedevirksomheder med Vision Phoenix gravemaskiner*
